@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Data quality · Snapshot history</title>
+<style>
+*{box-sizing:border-box}body{background:#f3f5f8;color:#192738;font:15px/1.55 system-ui;margin:0}
+main{max-width:1040px;margin:5vh auto;padding:0 4%}header,section{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header{border-bottom:1px solid #ccd4dd;padding-bottom:18px}a{color:#2557ad}h1{font-size:clamp(28px,5vw,42px);letter-spacing:-1.4px;margin-bottom:0}
+section{margin:24px 0}article,details{background:white;border:1px solid #dfe5eb;padding:18px;border-radius:12px}
+article{flex:1;min-width:124px}strong{font-size:28px;display:block}details{margin:10px 0}
+summary{cursor:pointer;overflow-wrap:anywhere}b{display:inline-block;color:#076853;background:#dbf6ed;padding:3px 9px;border-radius:6px;margin-right:10px}
+.hold{background:#ffecd8;color:#943e0d}small{display:block;color:#52647d;margin-top:8px}select{padding:9px;border:1px solid #ccd4dd;border-radius:6px;background:white}
+meter{width:180px;max-width:100%;margin-right:10px}pre{white-space:pre-wrap}
+</style>
+<main><header><span>◈ &nbsp; PostgreSQL / Quality monitor</span><a href="/reports">JSON reports ↗</a></header>
+<h1>Snapshot history</h1>
+<p id="status" role="status">Loading reports…</p>
+<label>Feed <select aria-label="Feed"></select></label>
+<section></section><div id="runs"></div></main>
+<script>
+const pick=document.querySelector('select'), runs=document.querySelector('#runs'), statusLine=document.querySelector('#status')
+let rows=[]
+function add(parent,tag,text){
+ const el=document.createElement(tag)
+ el.textContent=text
+ parent.append(el)
+ return el
+}
+function render(){
+ const items=rows.filter(x=>x.feed===pick.value)
+ const expanded=new Set([...runs.querySelectorAll('details[open]')].map(x=>x.dataset.batch))
+ runs.replaceChildren()
+ const cards=document.querySelector('section')
+ cards.replaceChildren()
+ if(!items.length){add(runs,'p','Run docker compose run --rm monitor demo to load sample scans.');return}
+ const good=items.find(x=>x.accepted)
+ for(const [label,value] of [['Scans',items.length],['Held batches',items.filter(x=>!x.accepted).length],['Quarantined rows',items.reduce((s,x)=>s+x.rejected,0)],['Last accepted',good?(good.expired?'Expired':'Fresh'):'Unknown']]){
+   add(add(cards,'article',label),'strong',value)
+ }
+ for(const x of items){
+   const panel=add(runs,'details','')
+   panel.dataset.batch=x.batch
+   panel.open=expanded.has(x.batch)
+   const summary=add(panel,'summary','')
+   add(summary,'b',x.accepted?'Passed':'Held').className=x.accepted?'':'hold'
+   summary.append(x.batch+' · '+(x.alerts.join(', ')||'checks passed'))
+   add(summary,'small',new Date(x.checked_at).toLocaleString()+' · '+x.total+' records · '+x.rejected+' invalid')
+   if(x.mean!==null){
+     const bar=add(panel,'meter','')
+     bar.max=100;bar.value=x.mean
+     panel.append('Mean '+x.mean.toFixed(1)+' / 100')
+   }
+   add(panel,'p','Latest valid event: '+(x.latest||'none')+' · '+(x.expired?'expired or unavailable':'fresh'))
+   add(panel,'pre',JSON.stringify({baseline:x.baseline,violations:x.reasons,policy:x.policy},null,2))
+ }
+}
+pick.onchange=render
+async function refresh(){
+ try{
+   const res=await fetch('/reports')
+   if(!res.ok)throw Error()
+   rows=await res.json()
+   const last=pick.value
+   pick.replaceChildren()
+   for(const feed of new Set(rows.map(x=>x.feed)))add(pick,'option',feed).selected=feed===last
+   if(pick.selectedIndex<0&&rows.length)pick.selectedIndex=0
+   render()
+   statusLine.textContent='Latest 100 scans across feeds · Updated '+new Date().toLocaleTimeString()
+ }catch{statusLine.textContent='Refresh failed. Displayed results may be outdated.'}
+ setTimeout(refresh,15000)
+}
+refresh()
+</script></html>
