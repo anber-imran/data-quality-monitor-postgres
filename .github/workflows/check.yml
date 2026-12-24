@@ -1,0 +1,28 @@
+name: Quality checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v6
+      - run: docker compose up -d --build
+      - name: Test validation and PostgreSQL recovery
+        run: docker compose run --rm -e RUN_DB_TESTS=1 --entrypoint python monitor -B -m unittest -v
+      - name: Check failed delivery persists and returns exit code 2
+        run: |
+          status=0
+          docker compose run --rm monitor scan --file /input/incident.csv --feed fixture --batch broken || status=$?
+          test "$status" = 2
+      - name: Verify dashboard, alert history and trusted records
+        run: |
+          docker compose run --rm monitor demo
+          curl -fsS localhost:8081/ | grep 'Snapshot history'
+          curl -fsS localhost:8081/reports | jq -e '
+            length == 7 and .[0].accepted and .[1].alerts == ["mean_shift"]
+            and .[2].rejected == 3 and .[6].rejected == 3 and .[6].expired'
+          test "$(docker compose exec -T db psql -U demo -d quality -Atc 'SELECT count(*) FROM trusted WHERE NOT expired')" = 20
+      - if: failure()
+        run: docker compose logs --tail=50
